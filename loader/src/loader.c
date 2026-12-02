@@ -41,7 +41,7 @@ uint64_t _stack[NUM_ACTIVE_CPUS][STACK_SIZE / sizeof(uint64_t)] ALIGN(16);
  */
 static void print_flags(void)
 {
-    if (is_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
+    if (is_set(CONFIG_ARM_HYPERVISOR_SUPPORT) || is_set(CONFIG_RISCV_EXT_H)) {
         puts("             seL4 configured as hypervisor\n");
     }
 }

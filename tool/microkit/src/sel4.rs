@@ -457,8 +457,7 @@ impl Config {
         let hypervisor = match arch {
             Arch::Aarch64 => json_str_as_bool(&kernel_config_json, "ARM_HYPERVISOR_SUPPORT")?,
             Arch::X86_64 => json_str_as_bool(&kernel_config_json, "VTX")?,
-            // Hypervisor mode is not available on RISC-V
-            _ => false,
+            Arch::Riscv64 => json_str_as_bool(&kernel_config_json, "RISCV_EXT_H")?,
         };
 
         let iommu = match arch {
