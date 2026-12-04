@@ -337,6 +337,9 @@ SUPPORTED_BOARDS = (
             "KernelVerificationBuild": False,
             "KernelRiscvSstc": True,
             # "KernelCustomDTSOverlay": Path("custom_dts/overlay-qemu-riscv-virt-aia.dts"),
+            # "KernelRiscvAPLIC": True,  # the AIA overlay above lists the APLIC and IOMMU
+            # "KernelRiscvAIA": True,  # the AIA overlay above lists the APLIC and IOMMU
+            # "KernelRiscvIOMMU": True,
         },
     ),
     BoardInfo(
