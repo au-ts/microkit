@@ -162,6 +162,15 @@ void putc(uint8_t ch)
     while (!(*UART_REG(MU_LSR) & MU_LSR_TXIDLE));
     *UART_REG(MU_IO) = (ch & 0xff);
 }
+#elif defined(CONFIG_PLAT_TX2)
+/* tx2 */
+#define UART_BASE 0x70006000
+void uart_init(void) {}
+void putc(uint8_t ch)
+{
+
+}
+
 #elif defined(CONFIG_PLAT_BCM2712)
 /* rpi5b */
 #define UART_BASE                 0x107d001000
