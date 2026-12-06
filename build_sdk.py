@@ -284,14 +284,13 @@ SUPPORTED_BOARDS = (
         },
     ),
     BoardInfo(
-        name="ultra96v2",
+        name="tx2",
         arch=KernelArch.AARCH64,
-        gcc_cpu="cortex-a53",
-        loader_link_address=0x40000000,
+        gcc_cpu="cortex-a57",
+        loader_link_address=0xA0000000,
         smp_cores=4,
         kernel_options={
-            "KernelPlatform": "zynqmp",
-            "KernelARMPlatform": "ultra96v2",
+            "KernelPlatform": "tx2",
         },
     ),
     BoardInfo(
