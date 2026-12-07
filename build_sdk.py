@@ -465,6 +465,19 @@ SUPPORTED_BOARDS = (
         },
     ),
     BoardInfo(
+        name="firefly_aibox_k3",
+        arch=KernelArch.RISCV64,
+        gcc_cpu=None,
+        loader_link_address=0x200000000,
+        kernel_options={
+            "KernelPlatform": "firefly-aibox-k3",
+            # @billn should be part of the plat cmake in the kernel
+            "KernelRiscvSstc": True,
+            "KernelRiscvAPLIC": True,
+            "KernelRiscvAIA": True,
+        },
+    ),
+    BoardInfo(
         name="x86_64_generic",
         arch=KernelArch.X86_64,
         gcc_cpu="generic",

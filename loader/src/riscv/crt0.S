@@ -55,6 +55,8 @@ _start:
   addi  gp, gp, %pcrel_lo(1b)
 .option pop
 
+  li a0, CONFIG_FIRST_HART_ID
+
   /* save the parameters passed */
   mv s0, a0 /* preserve a0 (hart id) in s0 */
   mv s2, a1 /* preserve a1 (dtb) in s2 */
@@ -166,6 +168,9 @@ cant_reloc:
   /* a1 = current image base */
   /* a2 = image size */
   jal memmove
+  /* We are about to execute the code we just copied with regular stores,
+   * instruction fetch is only guaranteed to observe them after a fence.i. */
+  fence.i
   j 1f
 
 image_ok:
