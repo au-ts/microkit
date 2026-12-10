@@ -176,9 +176,6 @@ const CKPT_WINDOW_BASE: u64 = 0x80_0000_0000;
 // Region kinds
 // MUST match the MICROKIT_CKPT_KIND_* defines in LionsOS
 // include/lions/ckpt/manifest.h
-// const CKPT_KIND_ELF: u64 = 1;
-// const CKPT_KIND_STACK: u64 = 2;
-// const CKPT_KIND_IPC_BUFFER: u64 = 3;
 #[derive(Clone, Copy)]
 enum CkptKind {
     Elf = 1,
@@ -733,7 +730,7 @@ pub fn build_capdl_spec(
     // Keep track of discovered checkpointable children PD
     // child name, parent name, ckptFrames
     // jobs/queue processed after all PDs built
-    // TODO rename var??
+    // TODO find a var name??
     let mut ckpt_jobs: Vec<(Rc<str>, Rc<str>, Vec<CkptFrame>)> = Vec::new();
 
     for (pd_global_idx, pd) in system.protection_domains.values().enumerate() {
@@ -1302,8 +1299,6 @@ pub fn build_capdl_spec(
             for (child_name, _, frames) in cur_parent_child_jobs.iter() {
                 let child_id = system.protection_domains[child_name].id.unwrap();
                 for frame in frames.iter() {
-                    // TODO - look into should this be cached??
-                    // wouldn't cahcing it ruin consistency between frame in child & parent?
                     let frame_cap = capdl_util_make_frame_cap(frame.frame_obj_id, true, true, false, true);
                     // map in the child checkpointable frames into the parent vspace
                     pd_shadow_cspaces[parent_name].address_space.map_page(
