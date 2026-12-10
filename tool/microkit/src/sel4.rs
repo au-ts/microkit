@@ -40,6 +40,7 @@ pub enum ImageOutputType {
 impl ImageOutputType {
     fn default_from_arch_and_board(arch: &Arch, board_name: &str) -> Self {
         match board_name {
+            "firefly_aibox_k3" => ImageOutputType::Binary,
             "ariane" | "cheshire" | "serengeti" => ImageOutputType::Elf,
             _ => match arch {
                 Arch::Aarch64 => ImageOutputType::Binary,

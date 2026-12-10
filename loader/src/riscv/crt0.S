@@ -55,7 +55,10 @@ _start:
   addi  gp, gp, %pcrel_lo(1b)
 .option pop
 
-  li a0, CONFIG_FIRST_HART_ID
+#ifdef CONFIG_PLAT_FIREFLY_AIBOX_K3
+  /* Should be fine(tm), see `spacemit_k3_cold_boot_allowed()` in vendor uboot. A bit sus though :( */
+  li a0, 0
+#endif
 
   /* save the parameters passed */
   mv s0, a0 /* preserve a0 (hart id) in s0 */
