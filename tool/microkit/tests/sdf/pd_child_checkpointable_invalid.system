@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ Copyright 2026, UNSW
+
+ SPDX-License-Identifier: BSD-2-Clause
+-->
+<system>
+    <protection_domain name="parent">
+        <program_image path="parent.elf" />
+        <protection_domain name="child" id="1" checkpointable="yes">
+            <program_image path="child.elf" />
+        </protection_domain>
+    </protection_domain>
+</system>

@@ -165,6 +165,46 @@ static inline void microkit_pd_stop(microkit_child pd)
     }
 }
 
+// read all registers of a PD
+// does not STOP the PD
+static inline void microkit_pd_read_registers(microkit_child pd, seL4_UserContext *ctxt)
+{
+    seL4_Error err;
+    err = seL4_TCB_ReadRegisters(
+        BASE_TCB_CAP + pd,
+        seL4_False,
+        0,
+        sizeof(seL4_UserContext) / sizeof(seL4_Word),
+        ctxt
+    );
+    if (err != seL4_NoError) {
+        microkit_dbg_puts("microkit_pd_read_registers: error reading TCB registers\n");
+        microkit_dbg_put32(pd);
+        microkit_dbg_puts("'\n");
+        microkit_internal_crash(err);
+    }
+}
+
+// write all registers of a PD
+// does not RESUME the PD
+static inline void microkit_pd_write_registers(microkit_child pd, seL4_UserContext *ctxt)
+{
+    seL4_Error err;
+    err = seL4_TCB_WriteRegisters(
+        BASE_TCB_CAP + pd,
+        seL4_False,
+        0,
+        sizeof(seL4_UserContext) / sizeof(seL4_Word),
+        ctxt
+    );
+    if (err != seL4_NoError) {
+        microkit_dbg_puts("microkit_pd_write_registers: error writing TCB registers\n");
+        microkit_dbg_put32(pd);
+        microkit_dbg_puts("'\n");
+        microkit_internal_crash(err);
+    }
+}
+
 static inline void microkit_pd_resume(microkit_child pd)
 {
     seL4_Error err;

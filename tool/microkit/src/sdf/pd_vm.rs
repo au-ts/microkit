@@ -81,6 +81,10 @@ pub struct ProtectionDomain {
     pub program_image_for_symbols: Option<PathBuf>,
     /// Enable FPU for this PD.
     pub fpu: bool,
+    /// Only valid for child PDs
+    /// When true, tool maps child mutable mem (writeable ELF, stack, IPC buff)
+    /// into parent's VSpace so parent can checkpoint / restore
+    pub checkpointable: bool,
     pub maps: Vec<SysMap>,
     pub irqs: Vec<SysIrq>,
     pub ioports: Vec<IOPort>,
@@ -156,6 +160,7 @@ impl ProtectionDomain {
         if is_child {
             attrs.push("id");
             attrs.push("setvar_id");
+            attrs.push("checkpointable");
         }
         check_attributes(xml_sdf, node, &attrs)?;
 
@@ -187,6 +192,8 @@ impl ProtectionDomain {
             sdf_parse_attribute(xml_sdf, node, "stack_size")?.unwrap_or(PD_DEFAULT_STACK_SIZE);
 
         let smc = sdf_parse_attribute(xml_sdf, node, "smc")?.unwrap_or(false);
+
+        let checkpointable = sdf_parse_attribute(xml_sdf, node, "checkpointable")?.unwrap_or(false);
 
         if smc {
             match config.arm_smc {
@@ -719,6 +726,7 @@ impl ProtectionDomain {
             program_image: program_image.unwrap(),
             program_image_for_symbols,
             fpu,
+            checkpointable,
             maps,
             irqs,
             ioports,

@@ -188,6 +188,33 @@ Runnable PDs of the same priority are scheduled in a round-robin manner.
 
 **Passive** determines whether the PD is passive. A passive PD will have its scheduling context revoked after initialisation and then bound instead to the PD's notification object. This means the PD will be scheduled on receiving a notification, whereby it will run on the notification's scheduling context. When the PD receives a *protected procedure* by another PD or a *fault* caused by a child PD, the passive PD will run on the scheduling context of the callee.
 
+### Checkpointable children
+
+A child PD can have a `checkpointable` attribute.
+
+The tool then will map a child PD's writable memory (writable ELF segments, its stack and its IPC buffer) into the parent's address space. From this, it's parent PD is able to save/restore this memory.
+
+The parent should stop the child with `microkit_pd_stop`, then copy its memory. It should then resume it with `microkit_pd_resume` after the copying is done. 
+
+The Child PD's writable memory is mapped into the parent starting at virt addr `0x80_0000_0000`. This is referred to as a *checkpoint window*, it is mapped as RW, non-exec and cached. 
+
+This *checkpoint window* is read in the parent if the following symbols are defined:
+| Symbol | Info provided in Symbol |
+|--------|-------------------------|
+|`microkit_ckpt_window_base`|`uint64_t`: the virtual address of the window|
+|`microkit_ckpt_manifest_count`| `uint64_t`: the amount of memory regions mapped into the parent, this is capped at 64|
+|`microkit_ckpt_manifest`| An array of `microkit_ckpt_manifest_count` size, see "Checkpoint Manifest" for more info |
+
+#### Checkpoint Manifest
+A memory region here refers to a contiguous (in terms of the child vaddr) section of memory from the child mapped into the parent. So, if multiple contiguous pages from one checkpointable child is mapped into the parent, this is counted a single memory region.
+
+Each checkpoint manifest entry contains 5 `uint64_t` with:
+- child_id
+- that frames child virt address
+- region size
+- region kind (Elf, stack or ipc buffer)
+- This regions offset in the checkpoint window
+
 ## Virtual Machines {#vm}
 
 A *virtual machine* (VM) is a runtime abstraction for running guest operating systems in Microkit. It is similar

@@ -165,6 +165,41 @@ pub struct ExpectedAllocation {
     pub paddr: u64,
 }
 
+// Base virt addr of the checkpoint window in parent PD VSpace
+// mutable frames of checkpointable children PD's are mapped into here
+// packed contigously in child order (order of child alphabetical)
+// unsure if this addr will work for riscv as addr is 512gb
+// TODO - should this be done dynamically, pick lowest free base addr when checking for overlap?
+const CKPT_WINDOW_BASE: u64 = 0x80_0000_0000;
+
+// TODO - maybe have these defined in microkit.h?
+// Region kinds
+// MUST match the MICROKIT_CKPT_KIND_* defines in LionsOS
+// include/lions/ckpt/manifest.h
+// const CKPT_KIND_ELF: u64 = 1;
+// const CKPT_KIND_STACK: u64 = 2;
+// const CKPT_KIND_IPC_BUFFER: u64 = 3;
+#[derive(Clone, Copy)]
+enum CkptKind {
+    Elf = 1,
+    Stack = 2, 
+    IpcBuffer = 3,
+}
+
+// TODO - i need to consider saving shared MRs in the same way???
+
+// Must match MICROKIT_CKPT_MAX_REGIONS in 
+// include/lions/ckpt/manifest.h
+// A region is one contigous 'region'/section of memory of the same 'kind' from 
+// the same child
+const CKPT_MAX_REGIONS: usize = 64;
+
+struct CkptFrame {
+    child_vaddr: u64,
+    kind: CkptKind,
+    frame_obj_id: ObjectId,
+}
+
 struct PDShadowCspace {
     cspace: ObjectId,
     microkit_cnode: ObjectId,
@@ -173,6 +208,7 @@ struct PDShadowCspace {
     sched_context: ObjectId,
     tcb: ObjectId,
     vspace: ObjectId,
+    address_space: AddressSpace,
 }
 
 impl PDShadowCspace {
@@ -201,6 +237,7 @@ impl PDShadowCspace {
 struct ElfSpecResult {
     tcb: ObjectId,
     address_space: AddressSpace,
+    ckpt_frames: Vec<CkptFrame>,
 }
 
 pub struct CapDLSpecContainer {
@@ -268,6 +305,8 @@ impl CapDLSpecContainer {
     /// -> TCB: Program counter set and VSpace capability bound.
     /// -> VSpace: all pages from the ELF mapped in.
     /// Returns ElfSpecResult containing the TCB object ID and the PDs address space.
+        /// as well as frames of all writeable ELF segments so child 
+        /// checkpointable PDs have their mem mapped into parent
     /// NOTE that all ELF frames will just be reference to the original ELF object rather than the actual data.
     /// So that symbols can be patched before the frames' data are filled in.
     fn add_elf_to_spec(
@@ -282,6 +321,9 @@ impl CapDLSpecContainer {
         let address_space = create_vspace(self, sel4_config, pd_name);
         let vspace_obj_id = address_space.root();
         let vspace_cap = capdl_util_make_page_table_cap(vspace_obj_id);
+
+        // Frames of writable mem segments for checkpointing
+        let mut ckpt_frames: Vec<CkptFrame> = Vec::new();
 
         // For each loadable segment in the ELF, map it into the address space of this PD.
         let mut frame_sequence = 0; // For object naming purpose only.
@@ -358,6 +400,13 @@ impl CapDLSpecContainer {
                     cur_vaddr,
                 ) {
                     Ok(_) => {
+                        if segment.is_writable() {
+                            ckpt_frames.push(CkptFrame {
+                                child_vaddr: cur_vaddr,
+                                kind: CkptKind::Elf,
+                                frame_obj_id,
+                            });
+                        }
                         frame_sequence += 1;
                         cur_vaddr += page_size_bytes;
                     }
@@ -401,6 +450,7 @@ impl CapDLSpecContainer {
         Ok(ElfSpecResult {
             tcb: self.add_root_object(tcb_obj),
             address_space,
+            ckpt_frames,
         })
     }
 }
@@ -680,6 +730,12 @@ pub fn build_capdl_spec(
     // Keep tabs on each PD's stack bottom so we can write it out to the monitor for stack overflow detection.
     let mut pd_stack_bottoms: Vec<u64> = Vec::new();
 
+    // Keep track of discovered checkpointable children PD
+    // child name, parent name, ckptFrames
+    // jobs/queue processed after all PDs built
+    // TODO rename var??
+    let mut ckpt_jobs: Vec<(Rc<str>, Rc<str>, Vec<CkptFrame>)> = Vec::new();
+
     for (pd_global_idx, pd) in system.protection_domains.values().enumerate() {
         let elf_obj = &elfs[pd_global_idx];
 
@@ -692,6 +748,7 @@ pub fn build_capdl_spec(
             .unwrap();
 
         let pd_tcb_obj_id = pd_elf_spec.tcb;
+        let mut pd_ckpt_frames = pd_elf_spec.ckpt_frames;
         let pd_vspace_obj_id = capdl_util_get_vspace_id_from_tcb_id(&spec_container, pd_tcb_obj_id);
 
         // In the benchmark configuration, we allow PDs to access their own TCB.
@@ -768,6 +825,13 @@ pub fn build_capdl_spec(
             TcbBoundSlot::IpcBuffer as u32,
             ipcbuf_frame_cap,
         ));
+        if pd.checkpointable {
+            pd_ckpt_frames.push(CkptFrame {
+                child_vaddr: kernel_config.pd_ipc_buffer(),
+                kind: CkptKind::IpcBuffer,
+                frame_obj_id: ipcbuf_frame_obj_id,
+            });
+        }
 
         // Step 3-3b: Create and map in the stack (bottom up)
         let mut cur_stack_vaddr = kernel_config.pd_stack_bottom(pd.stack_size);
@@ -795,6 +859,13 @@ pub fn build_capdl_spec(
                     cur_stack_vaddr,
                 )
                 .unwrap();
+            if pd.checkpointable {
+                pd_ckpt_frames.push(CkptFrame {
+                    child_vaddr: cur_stack_vaddr,
+                    kind: CkptKind::Stack,
+                    frame_obj_id: stack_frame_obj_id,
+                });
+            }
             cur_stack_vaddr += PageSize::Small as u64;
         }
 
@@ -1162,8 +1233,158 @@ pub fn build_capdl_spec(
                 sched_context: pd_sc_obj_id,
                 vspace: pd_vspace_obj_id,
                 tcb: pd_tcb_obj_id,
+                address_space: pd_elf_spec.address_space,
             },
         );
+
+        if pd.checkpointable {
+            // pd_vm.rs only accepts the attr on child PDs
+            // so a parent must exist
+            let parent_name = pd
+                .parent
+                .clone()
+                .expect("internal error: checkpointablle PD has no parent");
+            ckpt_jobs.push((pd.name.clone(), parent_name, pd_ckpt_frames));
+        }
+    }
+
+    // let mut ckpt_parent_pd: Vec<Rc<str>> = Vec::new();
+    if !ckpt_jobs.is_empty() {
+        for (parent_idx, (parent_name, parent_pd)) in system.protection_domains.iter().enumerate() {
+            let cur_parent_child_jobs: Vec<_>  = ckpt_jobs
+                .iter()
+                .filter(|(_, child_parent, _) | child_parent == parent_name)
+                .collect();
+            if cur_parent_child_jobs.is_empty() { continue; }
+                
+            // Overlap check, pretty much the same as the one in step 3.2
+            let mut total_frames: usize = 0;
+            for(_, _, frames) in cur_parent_child_jobs.iter() {
+                total_frames += frames.len();
+            }
+            let window_size = total_frames as u64 * PageSize::Small as u64;
+            let window_range = CKPT_WINDOW_BASE..(CKPT_WINDOW_BASE + window_size);
+
+            // check that checkpoint window does NOT reach into stack (and above)
+            let max_vaddr = kernel_config.pd_map_max_vaddr(parent_pd.stack_size);
+            if window_range.end > max_vaddr {
+                return Err(format!(
+                    "ERROR: checkpoint window of parent PD '{}' [0x{:x}..0x{:x}) exceeds valid address space [0x0..0x{:x})",
+                    parent_pd.name, window_range.start, window_range.end, max_vaddr,
+                ));
+            }
+            // check that elf segments haven't mapped to the same spot
+            for elf_seg in elfs[parent_idx].loadable_segments().iter() {
+                let elf_seg_virt_addr = elf_seg.virt_addr;
+                let elf_seg_range = elf_seg_virt_addr..elf_seg_virt_addr + round_up(elf_seg.mem_size(), PageSize::Small as u64);
+                if ranges_overlap(&window_range, &elf_seg_range) {
+                    return Err(format!(
+                        "ERROR: checkpoint window of parent PD '{}' [0x{:x}..0x{:x}) overlaps an ELF segment at [0x{:x}..0x{:x})",
+                        parent_pd.name, window_range.start, window_range.end, elf_seg_range.start, elf_seg_range.end,
+                    ));
+                }
+            }
+            // check that mapped in MRs don't colide with checkpoint window
+            for map in parent_pd.maps.iter() {
+                let frames = &mr_name_to_frames[map.mr.as_str()];
+                let page_size_bytes = 1 << capdl_util_get_frame_size_bits(&spec_container,*frames.first().unwrap());
+                let map_range = map.vaddr..(map.vaddr + page_size_bytes * (frames.len() as u64));
+                if ranges_overlap(&window_range, &map_range) {
+                    return Err(format!(
+                        "ERROR: checkpoint window of parent PD '{}' [0x{:x}..0x{:x}) overlaps an MR '{}' segment at [0x{:x}..0x{:x})",
+                        parent_pd.name, window_range.start, window_range.end, map.mr, map_range.start, map_range.end,
+                    ));
+                }
+            }
+
+            let mut manifest: Vec<[u64; 5]> = Vec::new();
+            let mut window_vaddr = CKPT_WINDOW_BASE;
+            for (child_name, _, frames) in cur_parent_child_jobs.iter() {
+                let child_id = system.protection_domains[child_name].id.unwrap();
+                for frame in frames.iter() {
+                    // TODO - look into should this be cached??
+                    // wouldn't cahcing it ruin consistency between frame in child & parent?
+                    let frame_cap = capdl_util_make_frame_cap(frame.frame_obj_id, true, true, false, true);
+                    // map in the child checkpointable frames into the parent vspace
+                    pd_shadow_cspaces[parent_name].address_space.map_page(
+                        &mut spec_container,
+                        kernel_config,
+                        frame_cap,
+                        PageSize::Small as u64,
+                        window_vaddr,
+                    ).unwrap();
+                
+
+                    // Either we extend the manifest or add new entry
+                    match manifest.last_mut() {
+                        Some([prev_child, prev_vaddr, prev_size, prev_kind, _])
+                            if *prev_child == child_id && (*prev_kind == frame.kind as u64) && (*prev_vaddr + *prev_size == frame.child_vaddr) => {
+                                *prev_size += PageSize::Small as u64;
+                            }
+                        _ => {
+                            manifest.push([
+                                child_id,
+                                frame.child_vaddr,
+                                PageSize::Small as u64,
+                                frame.kind as u64,
+                                window_vaddr - CKPT_WINDOW_BASE,
+                            ]);
+                        }
+                    }
+                    window_vaddr += PageSize::Small as u64;
+                }
+            }
+
+            if manifest.len() > CKPT_MAX_REGIONS {
+                // TODO - do we even need to have a hard cap??
+                return Err(format!(
+                    "ERROR: Checkpoint manifest of parent PD '{}' has '{}' regions, more than max of '{}'",
+                    parent_pd.name,
+                    manifest.len(),
+                    CKPT_MAX_REGIONS,
+                ));
+            }
+
+            // write ckpt manifest bytes into parent elf
+            let manifest_bytes: Vec<_> = manifest
+                .iter()
+                .flat_map(|manifest_record| manifest_record.iter().flat_map(|word| word.to_le_bytes()))
+                .collect();
+            
+            let parent_elf = &mut elfs[parent_idx];
+            for (symbol, bytes) in [
+                // TODO - do i need to borrow the range
+                (
+                    "microkit_ckpt_window_base",
+                    &CKPT_WINDOW_BASE.to_le_bytes()[..]
+                ),
+                (
+                    "microkit_ckpt_manifest_count",
+                    &(manifest.len() as u64).to_le_bytes()[..],
+                ),
+                (
+                    "microkit_ckpt_manifest",
+                    &manifest_bytes[..],
+                ),
+            ] {
+                let size = match parent_elf.find_symbol(symbol) {
+                    Ok((_, size)) => size,
+                    Err(reason) => {
+                        return Err(format!(
+                            "ERROR: parent PD'{}' has a checkpointable child, so its ELF must define '{}' ({})",
+                            parent_pd.name, symbol, reason,
+                        ));
+                    }
+                };
+                if bytes.len() as u64 > size {
+                    return Err(format!(
+                        "ERROR: symbol '{}' in parent PD '{}' is {} bytes but {} bytes are needed",
+                        symbol, parent_pd.name, size, bytes.len()
+                    ));
+                }
+                parent_elf.write_symbol(symbol, bytes)?;
+            }            
+        }
     }
 
     // *********************************

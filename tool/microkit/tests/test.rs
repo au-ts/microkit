@@ -703,6 +703,33 @@ mod protection_domain {
         )
     }
 
+
+    #[test]
+    fn test_parent_can_not_be_checkpointable() {
+        check_error(
+            &DEFAULT_AARCH64_KERNEL_CONFIG,
+            "pd_parent_checkpointable.system",
+            "Error: invalid attribute 'checkpointable' on element 'protection_domain': pd_parent_checkpointable.system"
+        )
+    }
+
+    #[test]
+    fn test_checkpointable_attr_can_not_be_non_bool() {
+        check_error(
+            &DEFAULT_AARCH64_KERNEL_CONFIG,
+            "pd_child_checkpointable_invalid.system",
+            "Error: failed to parse attribute `checkpointable=\"yes\"` as boolean on element <protection_domain>: must be 'true' or 'false'"
+        )
+    }
+
+    #[test]
+    fn test_checkpoint_parseable () {
+        check_success(
+            &DEFAULT_AARCH64_KERNEL_CONFIG,
+            "pd_child_checkpointable.system"
+        );
+    }
+
     #[test]
     fn test_duplicate_child_id() {
         check_error(
